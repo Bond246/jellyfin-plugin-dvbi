@@ -81,7 +81,7 @@ internal static class DashManifestRewriter
         var baseUrls = root.Elements(ns + "BaseURL").ToList();
         if (baseUrls.Count == 0)
         {
-            var element = new XElement(ns + "BaseURL", new Uri(manifestUrl, ".").ToString());
+            var element = new XElement(ns + "BaseURL", new Uri(manifestUrl, ".").AbsoluteUri);
             var firstPeriod = root.Element(ns + "Period");
             if (firstPeriod is null)
             {
@@ -94,7 +94,7 @@ internal static class DashManifestRewriter
         }
         else
         {
-            baseUrls[0].Value = new Uri(manifestUrl, baseUrls[0].Value.Trim()).ToString();
+            baseUrls[0].Value = new Uri(manifestUrl, baseUrls[0].Value.Trim()).AbsoluteUri;
             foreach (var extra in baseUrls.Skip(1))
             {
                 extra.Remove();

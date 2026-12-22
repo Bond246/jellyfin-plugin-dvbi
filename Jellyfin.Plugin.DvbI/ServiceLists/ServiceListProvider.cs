@@ -36,7 +36,7 @@ public sealed class ServiceListProvider
     internal async Task<ServiceList> GetServiceListAsync(string url, bool forceRefresh, CancellationToken cancellationToken)
     {
         var body = await _http.GetStringAsync(url, forceRefresh, cancellationToken).ConfigureAwait(false);
-        if (_parsed.TryGetValue(url, out var entry) && ReferenceEquals(entry.Body, body))
+        if (_parsed.TryGetValue(url, out var entry) && string.Equals(entry.Body, body, StringComparison.Ordinal))
         {
             return entry.List;
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -23,7 +24,10 @@ public sealed class TvhClient : IDisposable
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
     private readonly ILogger<TvhClient> _logger;
+    private readonly Func<string?> _lastKnownFile;
+    private readonly Func<HttpMessageHandler> _handlerFactory;
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly object _clientLock = new();
     private (string Key, HttpClient Client)? _client;
     private (string Key, DateTime LoadedUtc, List<TvhService> Services)? _services;
 
@@ -32,8 +36,50 @@ public sealed class TvhClient : IDisposable
     /// </summary>
     /// <param name="logger">Logger.</param>
     public TvhClient(ILogger<TvhClient> logger)
+        // Evaluated on use: Jellyfin may create the services before the plugin instance.
+        : this(logger, static () => Plugin.Instance is { } plugin ? Path.Combine(plugin.DataFolderPath, "tvheadend-services.json") : null, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TvhClient"/> class.
+    /// </summary>
+    /// <param name="logger">Logger.</param>
+    /// <param name="lastKnownFile">Returns the file for the last known services, or null to keep nothing (connection test).</param>
+    /// <param name="handlerFactory">Creates the HTTP handler (tests), or null for the default.</param>
+    internal TvhClient(ILogger<TvhClient> logger, Func<string?> lastKnownFile, Func<HttpMessageHandler>? handlerFactory)
     {
         _logger = logger;
+        _lastKnownFile = lastKnownFile;
+        _handlerFactory = handlerFactory ?? (static () => new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5) });
+    }
+
+    /// <summary>
+    /// Gets the TVHeadend services, or the last known ones if TVHeadend does not answer, so that a server
+    /// that is down (or starts later than Jellyfin) does not remove channels.
+    /// </summary>
+    /// <param name="settings">Connection settings.</param>
+    /// <param name="forceRefresh">Ignore the cache.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The services (null if none are known) and whether they come from TVHeadend just now.</returns>
+    internal async Task<(IReadOnlyList<TvhService>? Services, bool IsCurrent)> GetServicesOrLastKnownAsync(TvhSettings settings, bool forceRefresh, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var services = await GetServicesAsync(settings, forceRefresh, cancellationToken).ConfigureAwait(false);
+            await SaveLastKnownAsync(settings, services, cancellationToken).ConfigureAwait(false);
+            return (services, true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            var known = await LoadLastKnownAsync(settings, cancellationToken).ConfigureAwait(false);
+            _logger.LogWarning(
+                ex,
+                "TVHeadend at {Url} is not available, {Consequence}",
+                settings.BaseUrl,
+                known is null ? "using internet streams only" : "keeping its last known services");
+            return (known, false);
+        }
     }
 
     /// <summary>
@@ -205,20 +251,84 @@ public sealed class TvhClient : IDisposable
             _ => DeliveryKind.Other
         };
 
-    private HttpClient Client(TvhSettings settings)
+    /// <summary>
+    /// Stores the services without credentials.
+    /// </summary>
+    private async Task SaveLastKnownAsync(TvhSettings settings, List<TvhService> services, CancellationToken cancellationToken)
     {
-        if (_client is { } existing && existing.Key == settings.Key)
+        if (_lastKnownFile() is not { } file)
         {
-            return existing.Client;
+            return;
         }
 
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            var json = JsonSerializer.Serialize(new TvhLastKnownServices(settings.BaseUrl.AbsoluteUri, services));
+            await File.WriteAllTextAsync(file, json, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not store the TVHeadend services");
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    private async Task<List<TvhService>?> LoadLastKnownAsync(TvhSettings settings, CancellationToken cancellationToken)
+    {
+        if (_lastKnownFile() is not { } file)
+        {
+            return null;
+        }
+
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(file))
+            {
+                return null;
+            }
+
+            var json = await File.ReadAllTextAsync(file, cancellationToken).ConfigureAwait(false);
+            var known = JsonSerializer.Deserialize<TvhLastKnownServices>(json);
+            return string.Equals(known?.BaseUrl, settings.BaseUrl.AbsoluteUri, StringComparison.Ordinal) ? known?.Services : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _logger.LogWarning(ex, "Could not read the last known TVHeadend services");
+            return null;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    private HttpClient Client(TvhSettings settings)
+    {
+        lock (_clientLock)
+        {
+            if (_client is not { } existing || existing.Key != settings.Key)
+            {
+                // The previous client is not disposed: requests may still be running on it.
+                existing = (settings.Key, CreateClient(settings));
+                _client = existing;
+            }
+
+            return existing.Client;
+        }
+    }
+
+    private HttpClient CreateClient(TvhSettings settings)
+    {
         // TVHeadend uses Digest authentication by default; .NET's own Digest implementation is rejected by it.
-        var handler = new DigestAuthHandler(settings.Username, settings.Password, new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5) });
+        var handler = new DigestAuthHandler(settings.Username, settings.Password, _handlerFactory());
         var client = new HttpClient(handler) { Timeout = RequestTimeout };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Jellyfin-DVB-I-Plugin/" + (typeof(TvhClient).Assembly.GetName().Version?.ToString(3) ?? "0").ToString(CultureInfo.InvariantCulture));
-        var previous = _client;
-        _client = (settings.Key, client);
-        previous?.Client.Dispose();
         return client;
     }
 }

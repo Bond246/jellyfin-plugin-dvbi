@@ -115,16 +115,26 @@ public class GuideTests
         => Assert.Equal("GB-15", ProgramMapper.Rating(new EpgEvent("c", DateTime.UtcNow, DateTime.UtcNow, "t") { MinimumAge = 15, RatingRegion = "gb" }));
 
     [Fact]
-    public void GetWindows_AlignsToThreeHoursAndUses12HourWindows()
+    public void GetWindows_Uses12HourGridAnd12HourWindows()
     {
         var now = new DateTime(2026, 11, 23, 14, 20, 0, DateTimeKind.Utc);
         var windows = DvbIListingsProvider.GetWindows(now, now.AddDays(1), now);
         var first = DateTimeOffset.FromUnixTimeSeconds(windows[0].Start).UtcDateTime;
         Assert.Equal(new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc), first);
-        Assert.All(windows, w => Assert.Equal(0, w.Start % 10_800));
+        Assert.All(windows, w => Assert.Equal(0, w.Start % 43_200));
         Assert.All(windows, w => Assert.Equal(DvbIListingsProvider.WindowSeconds, w.End - w.Start));
         Assert.Equal(3, windows.Count);
         Assert.True(windows[^1].End >= new DateTimeOffset(now.AddDays(1)).ToUnixTimeSeconds());
+    }
+
+    [Fact]
+    public void GetWindows_RequestsTheSameWindowsAllDay()
+    {
+        var now = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+        var later = now.AddHours(11);
+        Assert.Equal(
+            DvbIListingsProvider.GetWindows(now, now.AddDays(3), now)[0],
+            DvbIListingsProvider.GetWindows(later, later.AddDays(3), later)[0]);
     }
 
     [Fact]
@@ -141,10 +151,10 @@ public class GuideTests
     public void ScheduleUrl_FollowsParameterOrderAndEscapesServiceId()
     {
         Assert.Equal(
-            "https://epg.example.org/schedule?start=1000&end=2000&sid=tag%3Aexample.org%2C2026%3Aone",
+            "https://epg.example.org/schedule?start=1000&end=2000&sid=tag%3Aexample.org%2C2026%3Aone&inclusive=true",
             DvbIListingsProvider.ScheduleUrl("https://epg.example.org/schedule", "tag:example.org,2026:one", 1000, 2000));
         Assert.Equal(
-            "https://epg.example.org/s.php?x=1&start=1&end=2&sid=a",
+            "https://epg.example.org/s.php?x=1&start=1&end=2&sid=a&inclusive=true",
             DvbIListingsProvider.ScheduleUrl("https://epg.example.org/s.php?x=1", "a", 1, 2));
     }
 

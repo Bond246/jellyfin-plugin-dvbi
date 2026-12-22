@@ -12,6 +12,8 @@ namespace Jellyfin.Plugin.DvbI.Tvheadend;
 /// <param name="Profile">Streaming profile.</param>
 internal sealed record TvhSettings(Uri BaseUrl, string Username, string Password, string Profile)
 {
+    private static Tuple<(string? Url, string? Username, string? Password, string? Profile), TvhSettings>? _last;
+
     /// <summary>
     /// Gets a value indicating whether a stored password could not be decrypted (e.g. the key file was lost);
     /// the password then has to be entered again.
@@ -31,7 +33,21 @@ internal sealed record TvhSettings(Uri BaseUrl, string Username, string Password
     public static TvhSettings? From(PluginConfiguration config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        return Create(config.TvheadendUrl, config.TvheadendUsername, config.TvheadendPassword, config.TvheadendProfile);
+
+        // Called for every channel; decrypt the password only when the configuration changed.
+        var source = (config.TvheadendUrl, config.TvheadendUsername, config.TvheadendPassword, config.TvheadendProfile);
+        if (_last is { } last && last.Item1 == source)
+        {
+            return last.Item2;
+        }
+
+        var settings = Create(config.TvheadendUrl, config.TvheadendUsername, config.TvheadendPassword, config.TvheadendProfile);
+        if (settings is { PasswordUnreadable: false })
+        {
+            _last = Tuple.Create<(string? Url, string? Username, string? Password, string? Profile), TvhSettings>(source, settings);
+        }
+
+        return settings;
     }
 
     /// <summary>

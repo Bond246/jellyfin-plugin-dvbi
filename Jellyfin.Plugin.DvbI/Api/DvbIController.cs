@@ -49,7 +49,7 @@ public class DvbIController : ControllerBase
         ArgumentNullException.ThrowIfNull(url);
         try
         {
-            var offerings = await _serviceLists.GetRegistryAsync(url.ToString(), cancellationToken).ConfigureAwait(false);
+            var offerings = await _serviceLists.GetRegistryAsync(url.AbsoluteUri, cancellationToken).ConfigureAwait(false);
             return Ok(offerings.Select(o => new OfferingDto(o.Name, o.Url, o.ProviderName, o.Deliveries, o.Countries)));
         }
         catch (Exception ex) when (ex is HttpRequestException or DvbIParseException)
@@ -72,7 +72,7 @@ public class DvbIController : ControllerBase
         ArgumentNullException.ThrowIfNull(url);
         try
         {
-            var list = await _serviceLists.GetServiceListAsync(url.ToString(), false, cancellationToken).ConfigureAwait(false);
+            var list = await _serviceLists.GetServiceListAsync(url.AbsoluteUri, false, cancellationToken).ConfigureAwait(false);
             var regions = ChannelLineup.FlattenRegions(list)
                 .Select(n => new RegionDto(n.Region.Id, n.Region.Name, n.Depth, n.Region.Selectable))
                 .ToList();
@@ -101,7 +101,7 @@ public class DvbIController : ControllerBase
         ArgumentNullException.ThrowIfNull(url);
         try
         {
-            var list = await _serviceLists.GetServiceListAsync(url.ToString(), false, cancellationToken).ConfigureAwait(false);
+            var list = await _serviceLists.GetServiceListAsync(url.AbsoluteUri, false, cancellationToken).ConfigureAwait(false);
             var node = ChannelLineup.FindRegionByPostcode(list, postcode);
             return node is null
                 ? NotFound()
@@ -129,7 +129,7 @@ public class DvbIController : ControllerBase
         ArgumentNullException.ThrowIfNull(url);
         try
         {
-            var list = await _serviceLists.GetServiceListAsync(url.ToString(), false, cancellationToken).ConfigureAwait(false);
+            var list = await _serviceLists.GetServiceListAsync(url.AbsoluteUri, false, cancellationToken).ConfigureAwait(false);
             var preferHls = Plugin.Instance?.Configuration.PreferHls ?? false;
             var lineup = ChannelLineup.Build(list, string.IsNullOrEmpty(regionId) ? null : regionId, offset, preferHls);
             return Ok(lineup.Select(c => new ChannelDto(c.Number, c.Service.Name, c.Service.Kind.ToString(), c.Instances.Select(i => i.Instance.Delivery + (i.IsBroadcast ? " (TVHeadend)" : string.Empty)).ToList())));

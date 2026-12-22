@@ -11,7 +11,7 @@ namespace Jellyfin.Plugin.DvbI.Model;
 /// <param name="Uri">Stream URI for IP deliveries.</param>
 /// <param name="DisplayName">First DisplayName, if any.</param>
 /// <param name="HasContentProtection">Whether ContentProtection is signalled.</param>
-/// <param name="BroadcastParameters">Delivery parameter values for broadcast instances (local element name → text), kept for a later hybrid stage.</param>
+/// <param name="BroadcastParameters">Delivery parameter values for broadcast instances (local element name → text), used to match TVHeadend services.</param>
 internal sealed record ServiceInstance(
     int Priority,
     DeliveryKind Delivery,

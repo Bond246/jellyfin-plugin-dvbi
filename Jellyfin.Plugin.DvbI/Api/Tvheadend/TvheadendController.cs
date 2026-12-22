@@ -17,6 +17,7 @@ using MediaBrowser.Common.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.DvbI.Api.Tvheadend;
 
@@ -31,19 +32,19 @@ public class TvheadendController : ControllerBase
 {
     private const string TvheadendPluginConfigFile = "TVHeadEnd.xml";
 
-    private readonly TvhClient _tvh;
+    private readonly ILogger<TvhClient> _tvhLogger;
     private readonly ServiceListProvider _serviceLists;
     private readonly IApplicationPaths _paths;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TvheadendController"/> class.
     /// </summary>
-    /// <param name="tvh">TVHeadend client.</param>
+    /// <param name="tvhLogger">Logger of the TVHeadend client.</param>
     /// <param name="serviceLists">Service list provider.</param>
     /// <param name="paths">Application paths.</param>
-    public TvheadendController(TvhClient tvh, ServiceListProvider serviceLists, IApplicationPaths paths)
+    public TvheadendController(ILogger<TvhClient> tvhLogger, ServiceListProvider serviceLists, IApplicationPaths paths)
     {
-        _tvh = tvh;
+        _tvhLogger = tvhLogger;
         _serviceLists = serviceLists;
         _paths = paths;
     }
@@ -111,8 +112,10 @@ public class TvheadendController : ControllerBase
 
         try
         {
-            var (version, apiVersion) = await _tvh.GetServerInfoAsync(tvhSettings, cancellationToken).ConfigureAwait(false);
-            var services = await _tvh.GetServicesAsync(tvhSettings, true, cancellationToken).ConfigureAwait(false);
+            // Its own client, so testing other credentials does not affect running streams and requests.
+            using var tvh = new TvhClient(_tvhLogger, static () => null, null);
+            var (version, apiVersion) = await tvh.GetServerInfoAsync(tvhSettings, cancellationToken).ConfigureAwait(false);
+            var services = await tvh.GetServicesAsync(tvhSettings, true, cancellationToken).ConfigureAwait(false);
             var lists = new List<TvheadendListResultDto>();
             foreach (var source in Plugin.Instance?.Configuration.ServiceLists.Where(s => s.Enabled) ?? [])
             {

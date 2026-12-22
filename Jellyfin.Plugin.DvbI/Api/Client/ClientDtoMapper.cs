@@ -40,7 +40,7 @@ internal static class ClientDtoMapper
                 .Select(i => new ServiceInstanceDto(
                     i.Priority,
                     i.Delivery.ToString(),
-                    i.Uri?.ToString(),
+                    i.Uri?.AbsoluteUri,
                     i.DisplayName,
                     i.HasContentProtection,
                     playable.ContainsKey(i),

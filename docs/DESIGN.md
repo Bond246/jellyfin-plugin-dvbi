@@ -31,9 +31,12 @@ and tested with German public broadcasters' DVB-I services, but not tied to a pa
 - Schema versions: v6 (2024 namespaces) and v8 (2026 namespaces). Parsing ignores namespaces and matches
   local element names, tolerating unknown elements (A177 4.6.3).
 - XML from remote sources is parsed with DTD processing prohibited (no entity expansion, no external
-  entities); metadata responses are limited to 32 MB.
+  entities); metadata responses are limited to 32 MB, DASH manifests to 16 MB (enforced while reading).
 - HTTP: `Cache-Control: max-age` and `If-Modified-Since` (A177 4.3.2); User-Agent per A177 4.6.2. Responses
-  are cached in memory and on disk so a temporarily unreachable server does not empty the channel list.
+  are cached on disk so a temporarily unreachable server does not empty the channel list. The file
+  modification time holds the time until which a file is needed: schedules until their window has passed,
+  everything else 30 days after the last request; outdated files are removed twice a day. A copy that stands in
+  for a failing server is kept as long as the outage lasts.
 - Refresh: with Jellyfin's "Refresh Guide" task and whenever the plugin configuration is saved. Scheduled
   tasks are not registered yet when hosted services start, so the refresh is queued once available.
 - Logos: `RelatedMaterial` with `HowRelatedCS:2021:1001.2`.
@@ -41,7 +44,9 @@ and tested with German public broadcasters' DVB-I services, but not tied to a pa
 - Tuners: `TunerHostInfo.Type = "dvbi"`, `TunerHostInfo.Url` = id of the service list in the plugin
   configuration. Jellyfin's web UI cannot configure tuner or guide provider types of plugins (it only
   offers a display name), hence the setup on the plugin page.
-- Guide requests: 12-hour windows starting at multiples of 3 hours (A177 6.5.2.1),
+- Guide requests: 12-hour windows on a fixed 12-hour grid (A177 6.5.2.1 allows any multiple of 3 hours;
+  a fixed grid keeps the URLs stable so the cache works), `inclusive=true` for the programme already
+  running at the window start (6.5.2.2; servers without support ignore it),
   `ContentGuideServiceRef` takes precedence over `UniqueIdentifier`, 4 parallel requests per channel,
   one retry on 5xx, 4xx windows are not repeated for 6 hours.
 - Some broadcasters redirect HTTPS manifest URLs to HTTP CDN URLs (for HbbTV devices). .NET does not
@@ -119,8 +124,14 @@ with on-demand offers, More Episodes with pagination (links are only followed to
   (missing rights) explicitly.
 - Own Digest handler (RFC 7616, MD5): TVHeadend rejects .NET's built-in Digest implementation.
 - Streams via channel tickets (`playlist/ticket/channel/{uuid}`), so no credentials appear in the ffmpeg
-  command lines Jellyfin logs (tickets are short-lived). Services without a TVHeadend channel cannot be used.
+  command lines Jellyfin logs. Tickets
+  expire after 5 minutes (TVHeadend default), but Jellyfin reuses the address of an open stream for further
+  viewers and quality changes. Open streams therefore get a local address `/DvbI/Broadcast/{token}` that
+  redirects to a URL with a new ticket on every request. Services without a TVHeadend channel cannot be used.
   Credentials embedded in the TVHeadend URL are moved into the credential fields.
+- If TVHeadend is not available while channels are loaded, its last known services are used (stored without
+  credentials in the plugin data folder), so broadcast-only channels do not vanish; the channels are loaded
+  again after 5 minutes. Opening then falls back to the internet stream if TVHeadend is still down.
 - Before opening, the plugin checks that the stream starts (TVHeadend closes the connection without a free
   tuner).
 - `AnalyzeDurationMs` 6000 for broadcast sources (HEVC streams joined between key frames).
@@ -133,7 +144,10 @@ with on-demand offers, More Episodes with pagination (links are only followed to
 - Admin-only endpoints (`/DvbI/Registry`, `/DvbI/ServiceList…`, `/DvbI/Tvheadend…`) fetch URLs entered by
   administrators.
 - The client API is available to every signed-in user; it exposes public stream and metadata URLs only.
-- The only anonymous endpoint is the DASH manifest proxy (random per-stream token, idle timeout).
+- Anonymous endpoints (ffmpeg has no session) are the DASH manifest proxy (random per-stream token, idle
+  timeout) and the TVHeadend redirect (random per-stream token, valid while the stream is open).
+- `MoreEpisodes` responses are requested by users with arbitrary parameters; they are kept only in a small
+  memory cache, never on disk.
 - The TVHeadend password is stored encrypted (`SecretProtector`: AES-256-GCM, random key in
   `plugins/configurations/Jellyfin.Plugin.DvbI.key` – next to the configuration, because the plugin data
   folder is removed on uninstall and a lost key makes the password unreadable) and only ever leaves the server encrypted – the configuration page

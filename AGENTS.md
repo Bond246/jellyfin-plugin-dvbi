@@ -59,7 +59,11 @@ tests, publishes the zip as GitHub release asset and updates `manifest.json`.
   manifest preparation + `ReadAtNativeFramerate` (details in DESIGN.md).
 - Jellyfin caches live stream probes per requested media source id forever → one media source per delivery
   path, version marker in the id hash, no probing after a fallback.
-- Content guide requests: start/end on a 3-hour grid, windows of 6 or 12 hours (A177 6.5.2.1).
+- Content guide requests: the standard allows a 3-hour grid with windows of 6 or 12 hours (A177 6.5.2.1);
+  use the fixed 12-hour grid, shifting windows defeat the HTTP cache.
+- Convert URLs with `Uri.AbsoluteUri`; `Uri.ToString()` decodes `%20` and breaks them.
+- TVHeadend tickets expire after 5 minutes → never store a ticket URL as media source path
+  (`TvhStreamRedirector`).
 - TVHeadend: .NET Digest is rejected → own `DigestAuthHandler`; streams only via channel tickets (no
   credentials in URLs/logs); DVB-I lists usually omit tsid, TVHeadend reports 65536 for unknown ids;
   TVHeadend's own recordings occupy tuners.

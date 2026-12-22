@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Plugin.DvbI.Http;
 using Jellyfin.Plugin.DvbI.Model;
 using Jellyfin.Plugin.DvbI.Parsing;
 using MediaBrowser.Common.Net;
@@ -23,6 +24,11 @@ namespace Jellyfin.Plugin.DvbI.Streaming;
 /// </summary>
 public sealed class DashManifestProxy : IStreamPreparer
 {
+    /// <summary>
+    /// Upper limit for a manifest; live manifests have a few hundred KB at most.
+    /// </summary>
+    private const long MaxManifestBytes = 16L * 1024 * 1024;
+
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromHours(2);
 
     private readonly IHttpClientFactory _httpClientFactory;
@@ -42,11 +48,6 @@ public sealed class DashManifestProxy : IStreamPreparer
         _appHost = appHost;
         _logger = logger;
     }
-
-    /// <summary>
-    /// Gets the number of registered streams.
-    /// </summary>
-    internal int Count => _streams.Count;
 
     /// <inheritdoc />
     PreparedStream IStreamPreparer.Prepare(DeliveryKind delivery, Uri url, string userAgent)
@@ -83,10 +84,10 @@ public sealed class DashManifestProxy : IStreamPreparer
         using var request = new HttpRequestMessage(HttpMethod.Get, registration.Url);
         request.Headers.TryAddWithoutValidation("User-Agent", registration.UserAgent);
         using var response = await _httpClientFactory.CreateClient(NamedClient.Default)
-            .SendAsync(request, cancellationToken)
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var body = await LimitedContentReader.ReadAsync(response.Content, MaxManifestBytes, cancellationToken).ConfigureAwait(false);
         var manifestUrl = response.RequestMessage?.RequestUri ?? registration.Url;
 
         try

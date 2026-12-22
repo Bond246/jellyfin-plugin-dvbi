@@ -29,7 +29,7 @@ namespace Jellyfin.Plugin.DvbI.LiveTv;
 /// Jellyfin tuner type "dvbi". Every enabled service list of the plugin configuration is one tuner;
 /// <see cref="TunerHostInfo.Url"/> holds the <see cref="ServiceListSource.Id"/>.
 /// </summary>
-public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
+public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost, IDisposable
 {
     /// <summary>
     /// Tuner type id.
@@ -47,14 +47,20 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
     /// </summary>
     private const string DefaultStreamUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
+    /// <summary>
+    /// How long channels are used that were built while TVHeadend was not available.
+    /// </summary>
+    private static readonly TimeSpan TvheadendRetryDelay = TimeSpan.FromMinutes(5);
+
     private readonly IConfigurationManager _configurationManager;
     private readonly ServiceListProvider _serviceLists;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IStreamPreparer _streamPreparer;
     private readonly TvhClient _tvh;
     private readonly ILogger<DvbITunerHost> _logger;
-    private readonly ConcurrentDictionary<string, List<TunerChannel>> _channels = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, IReadOnlyList<(DvbIService Service, TvhMatch Match)>> _tvhMatches = new(StringComparer.Ordinal);
+    private readonly TvhStreamRedirector _tvhRedirector;
+    private readonly SemaphoreSlim _loadLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, (List<TunerChannel> Channels, DateTime ReloadAfterUtc)> _channels = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DvbITunerHost"/> class.
@@ -64,6 +70,7 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
     /// <param name="httpClientFactory">HTTP client factory.</param>
     /// <param name="dashProxy">DASH manifest proxy.</param>
     /// <param name="tvh">TVHeadend client.</param>
+    /// <param name="tvhRedirector">Stream addresses for TVHeadend channels.</param>
     /// <param name="logger">Logger.</param>
     public DvbITunerHost(
         IConfigurationManager configurationManager,
@@ -71,6 +78,7 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
         IHttpClientFactory httpClientFactory,
         DashManifestProxy dashProxy,
         TvhClient tvh,
+        TvhStreamRedirector tvhRedirector,
         ILogger<DvbITunerHost> logger)
     {
         _configurationManager = configurationManager;
@@ -78,6 +86,7 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
         _httpClientFactory = httpClientFactory;
         _streamPreparer = dashProxy;
         _tvh = tvh;
+        _tvhRedirector = tvhRedirector;
         _logger = logger;
     }
 
@@ -90,17 +99,15 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
     /// <inheritdoc />
     public bool IsSupported => true;
 
-    /// <summary>
-    /// Gets the result of the last TVHeadend matching per service list, for the configuration page.
-    /// </summary>
-    internal IReadOnlyDictionary<string, IReadOnlyList<(DvbIService Service, TvhMatch Match)>> TvheadendMatches => _tvhMatches;
-
     private static PluginConfiguration PluginConfig => Plugin.Instance?.Configuration ?? new PluginConfiguration();
 
     /// <summary>
     /// Drops the channel cache, e.g. after the plugin configuration changed.
     /// </summary>
     public void ClearCache() => _channels.Clear();
+
+    /// <inheritdoc />
+    public void Dispose() => _loadLock.Dispose();
 
     /// <inheritdoc />
     public async Task<List<ChannelInfo>> GetChannels(bool enableCache, CancellationToken cancellationToken)
@@ -258,11 +265,29 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
 
     private async Task<List<TunerChannel>> GetTunerChannelsAsync(TunerHostInfo tuner, bool forceRefresh, CancellationToken cancellationToken)
     {
-        if (!forceRefresh && _channels.TryGetValue(tuner.Id, out var cached))
+        if (!forceRefresh && CachedChannels(tuner) is { } cached)
         {
             return cached;
         }
 
+        await _loadLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Another request may have loaded the channels in the meantime.
+            return (forceRefresh ? null : CachedChannels(tuner))
+                ?? await LoadTunerChannelsAsync(tuner, forceRefresh, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _loadLock.Release();
+        }
+    }
+
+    private List<TunerChannel>? CachedChannels(TunerHostInfo tuner)
+        => _channels.TryGetValue(tuner.Id, out var cached) && DateTime.UtcNow < cached.ReloadAfterUtc ? cached.Channels : null;
+
+    private async Task<List<TunerChannel>> LoadTunerChannelsAsync(TunerHostInfo tuner, bool forceRefresh, CancellationToken cancellationToken)
+    {
         var source = FindSource(tuner);
         if (source is null)
         {
@@ -273,17 +298,17 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
         try
         {
             var list = await _serviceLists.GetServiceListAsync(source.Url, forceRefresh, cancellationToken).ConfigureAwait(false);
-            var broadcast = await BroadcastResolverAsync(source, list, forceRefresh, cancellationToken).ConfigureAwait(false);
+            var (broadcast, complete) = await BroadcastResolverAsync(list, forceRefresh, cancellationToken).ConfigureAwait(false);
             var lineup = ChannelLineup.Build(list, NullIfEmpty(source.RegionId), source.ChannelNumberOffset, PluginConfig.PreferHls, broadcast);
             var channels = lineup.Select(c => new TunerChannel(c, ToChannelInfo(tuner, source, c), list)).ToList();
-            _channels[tuner.Id] = channels;
+            _channels[tuner.Id] = (channels, complete ? DateTime.MaxValue : DateTime.UtcNow + TvheadendRetryDelay);
             _logger.LogInformation("DVB-I list {List} region {Region}: {Count} channels", source.Name, source.RegionName, channels.Count);
             return channels;
         }
         catch (Exception ex) when (ex is HttpRequestException or DvbIParseException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             _logger.LogError(ex, "Loading DVB-I service list {Url} failed", source.Url);
-            return _channels.TryGetValue(tuner.Id, out var previous) ? previous : [];
+            return _channels.TryGetValue(tuner.Id, out var previous) ? previous.Channels : [];
         }
     }
 
@@ -320,7 +345,7 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
             ChannelGroup = channel.Service.ProviderName,
             ImageUrl = channel.Service.LogoUrl,
             HasImage = channel.Service.LogoUrl is not null,
-            Path = PathOf(channel.Instances[0]).ToString(),
+            Path = PathOf(channel.Instances[0]).AbsoluteUri,
             Tags = []
         };
 
@@ -367,7 +392,7 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
         {
             Id = MediaSourceId(channel, playable),
             Name = SourceName(playable),
-            Path = url.ToString(),
+            Path = url.AbsoluteUri,
             Protocol = MediaProtocol.Http,
             MediaStreams = streams,
             RequiresOpening = true,
@@ -490,33 +515,28 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
 
     /// <summary>
     /// Builds the resolver that maps broadcast instances to TVHeadend services, or null if broadcast is off
-    /// or TVHeadend cannot be reached (the channels then use their internet streams).
+    /// or no TVHeadend services are known (the channels then use their internet streams). The result is not
+    /// complete if TVHeadend did not answer; the channels should then be loaded again soon.
     /// </summary>
-    private async Task<Func<DvbIService, ServiceInstance, TvhService?>?> BroadcastResolverAsync(ServiceListSource source, ServiceList list, bool forceRefresh, CancellationToken cancellationToken)
+    private async Task<(Func<DvbIService, ServiceInstance, TvhService?>? Resolver, bool Complete)> BroadcastResolverAsync(ServiceList list, bool forceRefresh, CancellationToken cancellationToken)
     {
         var config = PluginConfig;
         var settings = TvhSettings.From(config);
         if (!config.PreferBroadcast || settings is null)
         {
-            _tvhMatches.TryRemove(source.Id, out _);
-            return null;
+            return (null, true);
         }
 
         if (settings.PasswordUnreadable)
         {
             _logger.LogWarning("The stored TVHeadend password cannot be decrypted (key file missing or replaced); enter it again on the DVB-I plugin page. Using internet streams only");
-            return null;
+            return (null, true);
         }
 
-        List<TvhService> services;
-        try
+        var (services, isCurrent) = await _tvh.GetServicesOrLastKnownAsync(settings, forceRefresh, cancellationToken).ConfigureAwait(false);
+        if (services is null)
         {
-            services = await _tvh.GetServicesAsync(settings, forceRefresh, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogWarning(ex, "TVHeadend at {Url} is not reachable, using internet streams only", settings.BaseUrl);
-            return null;
+            return (null, false);
         }
 
         var matches = new List<(DvbIService Service, TvhMatch Match)>();
@@ -540,10 +560,9 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
             }
         }
 
-        _tvhMatches[source.Id] = matches;
         var usable = matches.Where(m => m.Match.Usable).ToDictionary(m => m.Match.Instance, m => m.Match.Service!);
         _logger.LogInformation("TVHeadend: {Usable} DVB-I broadcast instances usable, {Conflicts} name conflicts", usable.Count, matches.Count(m => m.Match.Reason == TvhMatcher.NameMismatch));
-        return (_, instance) => usable.GetValueOrDefault(instance);
+        return ((_, instance) => usable.GetValueOrDefault(instance), isCurrent);
     }
 
     private async Task<DvbILiveStream?> OpenBroadcastAsync(TunerHostInfo tuner, TunerChannel channel, PlayableInstance playable, string streamId, CancellationToken cancellationToken)
@@ -573,14 +592,18 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost
         }
 
         _logger.LogInformation("Opening DVB-I {Service} via TVHeadend {Delivery} \"{TvhService}\"", channel.Lineup.Service.Name, tvhService.Delivery, tvhService.Name);
-        var mediaSource = CreateMediaSource(tuner, channel, url, playable);
+
+        // The ticket just used expires after a few minutes, but Jellyfin opens the address again for further
+        // viewers and quality changes. So it gets a local address that redirects to a new ticket every time.
+        var (localUrl, release) = _tvhRedirector.Register(settings, tvhService.ChannelUuid);
+        var mediaSource = CreateMediaSource(tuner, channel, localUrl, playable);
         mediaSource.Container = "ts";
         mediaSource.IsRemote = false;
         mediaSource.ReadAtNativeFramerate = false;
 
         // DVB-T2 uses HEVC; a stream joined between key frames needs more than Jellyfin's default 3 s to probe.
         mediaSource.AnalyzeDurationMs = BroadcastAnalyzeDurationMs;
-        return new DvbILiveStream(mediaSource, tuner.Id, static () => { }) { OriginalStreamId = streamId };
+        return new DvbILiveStream(mediaSource, tuner.Id, release) { OriginalStreamId = streamId };
     }
 
     private static string StreamUserAgent(TunerHostInfo tuner)

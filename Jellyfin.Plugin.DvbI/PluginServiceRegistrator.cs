@@ -23,6 +23,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ServiceListProvider>();
         serviceCollection.AddSingleton<DashManifestProxy>();
         serviceCollection.AddSingleton<TvhClient>();
+        serviceCollection.AddSingleton<TvhStreamRedirector>();
         serviceCollection.AddSingleton<DvbITunerHost>();
         serviceCollection.AddSingleton<ITunerHost>(s => s.GetRequiredService<DvbITunerHost>());
         serviceCollection.AddSingleton<DvbIListingsProvider>();

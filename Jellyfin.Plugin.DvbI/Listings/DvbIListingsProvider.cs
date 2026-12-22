@@ -31,11 +31,11 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
     public const string ProviderType = "dvbi";
 
     /// <summary>
-    /// Schedule requests use 12 hour windows starting at multiples of 3 hours (clause 6.5.2.1).
+    /// Schedule requests use 12 hour windows. Clause 6.5.2.1 allows them to start at any multiple of 3 hours;
+    /// the plugin uses multiples of 12 hours, so the same windows are requested all day and the HTTP cache works.
     /// </summary>
     internal const long WindowSeconds = 43_200;
 
-    private const long AlignmentSeconds = 10_800;
     private const int MaxParallelRequests = 4;
 
     private readonly DvbITunerHost _tunerHost;
@@ -136,7 +136,7 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
             return null;
         }
 
-        var body = await _http.GetStringAsync(url, false, cancellationToken).ConfigureAwait(false);
+        var body = await _http.GetTransientAsync(url, cancellationToken).ConfigureAwait(false);
         return ScheduleParser.ParseProgrammes(body);
     }
 
@@ -168,7 +168,7 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
 
     /// <summary>
     /// Splits a time range into the request windows allowed by TS 103 770 clause 6.5.2.1:
-    /// 12 hours, starting at a multiple of 3 hours, within 28 days before today and 28 days after today.
+    /// 12 hours, starting at a multiple of 12 hours, within 28 days before today and 28 days after today.
     /// </summary>
     /// <param name="startUtc">Range start.</param>
     /// <param name="endUtc">Range end.</param>
@@ -183,7 +183,7 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
         var start = Math.Max(new DateTimeOffset(startUtc, TimeSpan.Zero).ToUnixTimeSeconds(), earliest);
         var end = Math.Min(new DateTimeOffset(endUtc, TimeSpan.Zero).ToUnixTimeSeconds(), latest);
         var windows = new List<(long Start, long End)>();
-        for (var s = start - (((start % AlignmentSeconds) + AlignmentSeconds) % AlignmentSeconds); s < end && s + WindowSeconds <= latest; s += WindowSeconds)
+        for (var s = start - (((start % WindowSeconds) + WindowSeconds) % WindowSeconds); s < end && s + WindowSeconds <= latest; s += WindowSeconds)
         {
             windows.Add((s, s + WindowSeconds));
         }
@@ -192,7 +192,8 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
     }
 
     /// <summary>
-    /// Builds a schedule request URL (clause 6.5.2.2), parameters in the specified order.
+    /// Builds a schedule request URL (clause 6.5.2.2), parameters in the specified order. "inclusive" also
+    /// returns the programme already running at the window start.
     /// </summary>
     /// <param name="endpoint">ScheduleInfoEndpoint.</param>
     /// <param name="serviceId">Service id.</param>
@@ -202,7 +203,7 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
     internal static string ScheduleUrl(string endpoint, string serviceId, long start, long end)
         => string.Format(
             CultureInfo.InvariantCulture,
-            "{0}{1}start={2}&end={3}&sid={4}",
+            "{0}{1}start={2}&end={3}&sid={4}&inclusive=true",
             endpoint,
             endpoint.Contains('?', StringComparison.Ordinal) ? "&" : "?",
             start,
@@ -244,20 +245,21 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
             return [];
         }
 
+        var keepUntil = DateTimeOffset.FromUnixTimeSeconds(end).UtcDateTime;
         await _requestLimit.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             string body;
             try
             {
-                body = await _http.GetStringAsync(url, false, cancellationToken).ConfigureAwait(false);
+                body = await _http.GetStringAsync(url, false, keepUntil, cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException ex) when (ex.StatusCode is null || (int)ex.StatusCode >= 500)
             {
                 // Content guide servers occasionally answer bursts with 502/503; retry once after a pause.
                 _logger.LogDebug("DVB-I schedule request {Url} failed ({Status}), retrying", url, ex.StatusCode);
                 await Task.Delay(RetryDelay, cancellationToken).ConfigureAwait(false);
-                body = await _http.GetStringAsync(url, false, cancellationToken).ConfigureAwait(false);
+                body = await _http.GetStringAsync(url, false, keepUntil, cancellationToken).ConfigureAwait(false);
             }
 
             return ScheduleParser.Parse(body);
@@ -268,10 +270,21 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
             // request right away (clause 6.5.2.1); the horizon moves, so try again after a while.
             if (ex.StatusCode is { } status && (int)status is >= 400 and < 500)
             {
+                foreach (var old in _failedWindows.Where(w => DateTime.UtcNow - w.Value >= FailedWindowRetryDelay).Select(w => w.Key).ToList())
+                {
+                    _failedWindows.TryRemove(old, out _);
+                }
+
                 _failedWindows[url] = DateTime.UtcNow;
             }
 
             _logger.LogDebug(ex, "DVB-I schedule request {Url} failed", url);
+            return [];
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A timeout only costs this window, not the guide of the whole channel.
+            _logger.LogWarning(ex, "DVB-I schedule request {Url} timed out", url);
             return [];
         }
         catch (DvbIParseException ex)

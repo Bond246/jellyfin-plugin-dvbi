@@ -237,9 +237,12 @@ internal static class ScheduleParser
         => DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : null;
 
     private static string? Title(XElement? parent, string? type)
-        => parent?.Children("Title")
+    {
+        var title = parent?.Children("Title")
             .FirstOrDefault(t => type is null || string.Equals(t.Attr("type") ?? "main", type, StringComparison.Ordinal))
-            ?.Value.Trim() is { Length: > 0 } value ? value : null;
+            ?.Value.Trim();
+        return string.IsNullOrEmpty(title) ? null : title;
+    }
 
     private static IEnumerable<string> GenreIds(XElement? parent)
     {

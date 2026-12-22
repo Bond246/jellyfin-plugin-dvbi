@@ -207,10 +207,10 @@ public class SourceNameTests
         var dvbt = new ServiceInstance(3, DeliveryKind.DvbT, null, null, false, NoParameters);
         var tvh = new TvhService("u", "ZDF HD", 2001, 8468, 515, DeliveryKind.DvbT, false, "c") { DeliverySystem = "DVB-T2" };
 
-        Assert.Equal("Internet (DASH)", Jellyfin.Plugin.DvbI.LiveTv.DvbITunerHost.SourceName(new PlayableInstance(dash, null)));
-        Assert.Equal("Internet (HLS)", Jellyfin.Plugin.DvbI.LiveTv.DvbITunerHost.SourceName(new PlayableInstance(hls, null)));
-        Assert.Equal("DVB-T2 (TVHeadend)", Jellyfin.Plugin.DvbI.LiveTv.DvbITunerHost.SourceName(new PlayableInstance(dvbt, tvh)));
-        Assert.Equal("DVB-T (TVHeadend)", Jellyfin.Plugin.DvbI.LiveTv.DvbITunerHost.SourceName(new PlayableInstance(dvbt, tvh with { DeliverySystem = null })));
+        Assert.Equal("Internet (DASH)", Jellyfin.Plugin.DvbI.LiveTv.ChannelMediaSource.Name(new PlayableInstance(dash, null)));
+        Assert.Equal("Internet (HLS)", Jellyfin.Plugin.DvbI.LiveTv.ChannelMediaSource.Name(new PlayableInstance(hls, null)));
+        Assert.Equal("DVB-T2 (TVHeadend)", Jellyfin.Plugin.DvbI.LiveTv.ChannelMediaSource.Name(new PlayableInstance(dvbt, tvh)));
+        Assert.Equal("DVB-T (TVHeadend)", Jellyfin.Plugin.DvbI.LiveTv.ChannelMediaSource.Name(new PlayableInstance(dvbt, tvh with { DeliverySystem = null })));
     }
 }
 

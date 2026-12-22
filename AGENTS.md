@@ -33,10 +33,10 @@ tests, publishes the zip as GitHub release asset and updates `manifest.json`.
 | `Model/` | Records of the DVB-I model |
 | `ServiceLists/` | Loading/caching, regions, LCN tables, channel line-up, playable instances |
 | `Http/` | DVB-I HTTP client (max-age, If-Modified-Since, A177 User-Agent, disk cache, size limit) |
-| `LiveTv/` | `ITunerHost` "dvbi", live stream, `TunerSyncService` (tuners + guide provider from the plugin configuration) |
+| `LiveTv/` | `ITunerHost` "dvbi", media sources per delivery path (`ChannelMediaSource`), live stream, `TunerSyncService` (tuners + guide provider from the plugin configuration) |
 | `Listings/` | `IListingsProvider` "dvbi", mapping to Jellyfin programmes, series titles |
-| `Streaming/` | DASH manifest preparation and proxy (`IStreamPreparer`) |
-| `Tvheadend/` | TVHeadend API client, Digest handler, matching DVB-I triplets ↔ TVHeadend services |
+| `Streaming/` | DASH manifest preparation and proxy (`IStreamPreparer`), redirects of internet streams (`StreamUrlResolver`) |
+| `Tvheadend/` | TVHeadend API client, Digest handler, matching DVB-I triplets ↔ TVHeadend services, ticket redirects for open streams |
 | `Api/` | Admin endpoints of the configuration page, DASH proxy endpoint, `Api/Client/` = client API, `Api/Tvheadend/` |
 | `Configuration/` | Plugin configuration and the configuration page (`configPage.html`) |
 

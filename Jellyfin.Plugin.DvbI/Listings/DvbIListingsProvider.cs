@@ -231,10 +231,9 @@ public sealed class DvbIListingsProvider : IListingsProvider, IDisposable
             return endpoint + (endpoint.Contains('?', StringComparison.Ordinal) ? "&" : "?") + "pid=" + Uri.EscapeDataString(crid) + "&type=ondemand";
         }
 
-        return Uri.TryCreate(page, UriKind.Absolute, out var pageUri)
-            && string.Equals(pageUri.GetLeftPart(UriPartial.Authority), endpointUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)
-            ? page
-            : null;
+        var sameServer = Uri.TryCreate(page, UriKind.Absolute, out var pageUri)
+            && string.Equals(pageUri.GetLeftPart(UriPartial.Authority), endpointUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+        return sameServer ? page : null;
     }
 
     private async Task<List<EpgEvent>> FetchWindowAsync(string endpoint, string serviceId, long start, long end, CancellationToken cancellationToken)

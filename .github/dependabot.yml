@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      # Jellyfin packages define the supported server version (targetAbi) and are updated deliberately.
+      development:
+        patterns: ["*"]
+        exclude-patterns: ["Jellyfin.*"]
+    ignore:
+      - dependency-name: "Jellyfin.*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly

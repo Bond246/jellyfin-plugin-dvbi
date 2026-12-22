@@ -56,4 +56,9 @@ public class ServiceListSource
     /// Gets or sets the offset added to all channel numbers of this list.
     /// </summary>
     public int ChannelNumberOffset { get; set; }
+
+    /// <summary>
+    /// Gets or sets the User-Agent for downloading this list; empty means the standard DVB-I User-Agent.
+    /// </summary>
+    public string UserAgent { get; set; } = string.Empty;
 }

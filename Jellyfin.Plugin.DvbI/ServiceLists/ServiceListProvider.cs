@@ -31,11 +31,12 @@ public sealed class ServiceListProvider
     /// </summary>
     /// <param name="url">Service list URL.</param>
     /// <param name="forceRefresh">Revalidate with the server even if max-age has not expired.</param>
+    /// <param name="userAgent">User-Agent configured for the list, or null or empty for the standard one.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The service list.</returns>
-    internal async Task<ServiceList> GetServiceListAsync(string url, bool forceRefresh, CancellationToken cancellationToken)
+    internal async Task<ServiceList> GetServiceListAsync(string url, bool forceRefresh, string? userAgent, CancellationToken cancellationToken)
     {
-        var body = await _http.GetStringAsync(url, forceRefresh, cancellationToken).ConfigureAwait(false);
+        var body = await _http.GetStringAsync(url, forceRefresh, userAgent, cancellationToken).ConfigureAwait(false);
         if (_parsed.TryGetValue(url, out var entry) && string.Equals(entry.Body, body, StringComparison.Ordinal))
         {
             return entry.List;

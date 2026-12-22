@@ -67,6 +67,18 @@ public sealed class HttpClientTests : IDisposable
         Assert.Equal(modified, http.Requests[1].Headers.IfModifiedSince);
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("  ", null)]
+    [InlineData(" Example-Client/1.0\r\n", "Example-Client/1.0")]
+    public async Task UsesTheConfiguredUserAgent(string? configured, string? expected)
+    {
+        var http = new StubHttp(_ => StubHttp.Text("one"));
+        using var client = Client(http);
+        await client.GetStringAsync(Url, false, configured, CancellationToken.None);
+        Assert.Equal(expected ?? DvbIHttpClient.UserAgent, http.Requests[0].Headers.NonValidated["User-Agent"].ToString());
+    }
+
     [Fact]
     public async Task FallsBackToTheCachedCopy()
     {

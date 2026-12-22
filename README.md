@@ -79,7 +79,8 @@ Everything is configured on **Dashboard → Plugins → DVB-I** (English and Ger
    then **Add** a list. Alternatively add a service list directly under **Add a service list by URL**.
    Enable only one list per provider, otherwise channels appear twice.
 2. **Region** – enter a **postcode** and click **Find region**, or pick the region. **Preview channels**
-   shows the resulting line-up.
+   shows the resulting line-up. If the provider of a list requires a certain **User-Agent**, enter it here;
+   it is only used for downloading this list.
 3. **Save.** The plugin creates the tuner and the guide provider under *Dashboard → Live TV* and starts a
    guide refresh. These entries are managed by the plugin; Jellyfin's Live TV pages cannot edit them.
 

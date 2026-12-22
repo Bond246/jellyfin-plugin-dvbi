@@ -32,7 +32,8 @@ and tested with German public broadcasters' DVB-I services, but not tied to a pa
   local element names, tolerating unknown elements (A177 4.6.3).
 - XML from remote sources is parsed with DTD processing prohibited (no entity expansion, no external
   entities); metadata responses are limited to 32 MB, DASH manifests to 16 MB (enforced while reading).
-- HTTP: `Cache-Control: max-age` and `If-Modified-Since` (A177 4.3.2); User-Agent per A177 4.6.2. Responses
+- HTTP: `Cache-Control: max-age` and `If-Modified-Since` (A177 4.3.2); User-Agent per A177 4.6.2,
+  replaceable per service list (only for downloading the list, not for guide or streams). Responses
   are cached on disk so a temporarily unreachable server does not empty the channel list. The file
   modification time holds the time until which a file is needed: schedules until their window has passed,
   everything else 30 days after the last request; outdated files are removed twice a day. A copy that stands in

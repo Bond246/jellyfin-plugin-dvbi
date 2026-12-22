@@ -96,7 +96,19 @@ public sealed class DvbIHttpClient : IDisposable
     /// <returns>The document body.</returns>
     /// <exception cref="HttpRequestException">The server could not be reached and nothing is cached.</exception>
     public Task<string> GetStringAsync(string url, bool forceRefresh, CancellationToken cancellationToken)
-        => GetStringAsync(url, forceRefresh, DateTime.UtcNow + DefaultRetention, cancellationToken);
+        => GetStringAsync(url, forceRefresh, null, cancellationToken);
+
+    /// <summary>
+    /// Gets a metadata document with a specific User-Agent, for servers that only accept certain clients.
+    /// </summary>
+    /// <param name="url">Absolute URL.</param>
+    /// <param name="forceRefresh">Ignore max-age and revalidate with the server.</param>
+    /// <param name="userAgent">User-Agent, or null or empty for the standard one.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The document body.</returns>
+    /// <exception cref="HttpRequestException">The server could not be reached and nothing is cached.</exception>
+    public Task<string> GetStringAsync(string url, bool forceRefresh, string? userAgent, CancellationToken cancellationToken)
+        => GetStringAsync(url, forceRefresh, DateTime.UtcNow + DefaultRetention, userAgent, cancellationToken);
 
     /// <summary>
     /// Gets a metadata document that is only useful for a limited time, e.g. the schedule of a day.
@@ -107,7 +119,10 @@ public sealed class DvbIHttpClient : IDisposable
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The document body.</returns>
     /// <exception cref="HttpRequestException">The server could not be reached and nothing is cached.</exception>
-    public async Task<string> GetStringAsync(string url, bool forceRefresh, DateTime keepUntilUtc, CancellationToken cancellationToken)
+    public Task<string> GetStringAsync(string url, bool forceRefresh, DateTime keepUntilUtc, CancellationToken cancellationToken)
+        => GetStringAsync(url, forceRefresh, keepUntilUtc, null, cancellationToken);
+
+    private async Task<string> GetStringAsync(string url, bool forceRefresh, DateTime keepUntilUtc, string? userAgent, CancellationToken cancellationToken)
     {
         var cached = await ReadCacheAsync(url, cancellationToken).ConfigureAwait(false);
         if (cached is not null && !forceRefresh && cached.ExpiresUtc > DateTime.UtcNow)
@@ -117,7 +132,7 @@ public sealed class DvbIHttpClient : IDisposable
 
         try
         {
-            var entry = await FetchAsync(url, cached, cancellationToken).ConfigureAwait(false);
+            var entry = await FetchAsync(url, cached, userAgent, cancellationToken).ConfigureAwait(false);
             await StoreAsync(url, entry, keepUntilUtc, cancellationToken).ConfigureAwait(false);
             return entry.Body;
         }
@@ -144,7 +159,7 @@ public sealed class DvbIHttpClient : IDisposable
             return cached.Body;
         }
 
-        var entry = await FetchAsync(url, null, cancellationToken).ConfigureAwait(false);
+        var entry = await FetchAsync(url, null, null, cancellationToken).ConfigureAwait(false);
         if (entry.Body.Length <= MaxTransientLength)
         {
             if (_transient.Count >= MaxTransientEntries)
@@ -165,12 +180,21 @@ public sealed class DvbIHttpClient : IDisposable
     public void Dispose() => _diskLock.Dispose();
 
     /// <summary>
+    /// Removes characters that are not allowed in a header value, e.g. line breaks from copying.
+    /// </summary>
+    private static string? CleanUserAgent(string? value)
+    {
+        var clean = string.Concat((value ?? string.Empty).Where(c => c is >= ' ' and <= '~')).Trim();
+        return clean.Length == 0 ? null : clean;
+    }
+
+    /// <summary>
     /// Fetches a document, or confirms the cached copy (304).
     /// </summary>
-    private async Task<HttpCacheEntry> FetchAsync(string url, HttpCacheEntry? cached, CancellationToken cancellationToken)
+    private async Task<HttpCacheEntry> FetchAsync(string url, HttpCacheEntry? cached, string? userAgent, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+        request.Headers.TryAddWithoutValidation("User-Agent", CleanUserAgent(userAgent) ?? UserAgent);
         if (cached?.LastModified is not null)
         {
             request.Headers.IfModifiedSince = cached.LastModified;

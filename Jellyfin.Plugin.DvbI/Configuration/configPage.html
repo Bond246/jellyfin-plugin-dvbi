@@ -148,6 +148,8 @@
                         noRegion: '(no region – default channel numbers)',
                         offset: 'Channel number offset',
                         preview: 'Preview channels',
+                        userAgent: 'User-Agent (optional)',
+                        userAgentHelp: 'Only if the provider of the list requires a certain User-Agent. Used for downloading this list only, not for the guide or streams. Empty: standard DVB-I User-Agent.',
                         loading: 'Loading…',
                         services: '{0} services, {1} playable over the internet',
                         channels: '{0} channels',
@@ -203,6 +205,8 @@
                         noRegion: '(keine Region – Standard-Senderplätze)',
                         offset: 'Versatz der Senderplätze',
                         preview: 'Sender anzeigen',
+                        userAgent: 'User-Agent (optional)',
+                        userAgentHelp: 'Nur nötig, wenn der Anbieter der Liste einen bestimmten User-Agent verlangt. Gilt nur für den Abruf dieser Liste, nicht für Programmdaten und Streams. Leer: DVB-I-Standardkennung.',
                         loading: 'Lade…',
                         services: '{0} Sender, davon {1} per Internet abspielbar',
                         channels: '{0} Sender',
@@ -300,6 +304,8 @@
                             + '<div class="selectContainer grow"><select is="emby-select" data-field="RegionId" label="' + esc(tr('region')) + '"><option value="">' + esc(tr('noRegion')) + '</option></select></div>'
                             + '<div class="inputContainer"><input is="emby-input" type="number" data-field="ChannelNumberOffset" label="' + esc(tr('offset')) + '" value="' + esc(l.ChannelNumberOffset || 0) + '" /></div>'
                             + '</div>'
+                            + '<div class="inputContainer"><input is="emby-input" type="text" autocomplete="off" data-field="UserAgent" label="' + esc(tr('userAgent')) + '" value="' + esc(l.UserAgent) + '" />'
+                            + '<div class="fieldDescription">' + esc(tr('userAgentHelp')) + '</div></div>'
                             + '<button is="emby-button" type="button" class="raised" data-action="preview">' + esc(tr('preview')) + '</button>'
                             + '<div class="dvbi-preview"></div>'
                             + '</div>';
@@ -335,7 +341,7 @@
                     }
                     var el = card(list.Id);
                     el.querySelector('.dvbi-info').textContent = tr('loading');
-                    api('DvbI/ServiceList', { url: list.Url }).then(function (info) {
+                    api('DvbI/ServiceList', { url: list.Url, userAgent: list.UserAgent || '' }).then(function (info) {
                         listInfo[list.Url] = info;
                         fillRegions(list);
                     }, function () {
@@ -353,8 +359,12 @@
                         l.Name = el.querySelector('[data-field="Name"]').value;
                         l.Postcode = el.querySelector('[data-field="Postcode"]').value.trim();
                         var select = el.querySelector('[data-field="RegionId"]');
-                        l.RegionId = select.value;
-                        l.RegionName = select.value ? select.options[select.selectedIndex].text.trim() : '';
+                        // Without the list (server not reachable) there are no regions to choose from; keep the stored one.
+                        if (listInfo[l.Url]) {
+                            l.RegionId = select.value;
+                            l.RegionName = select.value ? select.options[select.selectedIndex].text.trim() : '';
+                        }
+                        l.UserAgent = el.querySelector('[data-field="UserAgent"]').value.trim();
                         l.ChannelNumberOffset = parseInt(el.querySelector('[data-field="ChannelNumberOffset"]').value, 10) || 0;
                     });
                 }
@@ -375,7 +385,8 @@
                         Postcode: '',
                         RegionId: '',
                         RegionName: '',
-                        ChannelNumberOffset: 0
+                        ChannelNumberOffset: 0,
+                        UserAgent: ''
                     });
                     renderLists();
                 }
@@ -384,6 +395,18 @@
                     var id = el.closest('[data-list]').getAttribute('data-list');
                     return config.ServiceLists.filter(function (l) { return l.Id === id; })[0];
                 }
+
+                // A list that could not be loaded may be available with the new User-Agent.
+                page.addEventListener('change', function (e) {
+                    if (e.target.getAttribute('data-field') !== 'UserAgent') {
+                        return;
+                    }
+                    readListsFromForm();
+                    var list = findList(e.target);
+                    if (!listInfo[list.Url]) {
+                        loadListInfo(list);
+                    }
+                });
 
                 page.addEventListener('click', function (e) {
                     var button = e.target.closest('[data-action]');
@@ -422,13 +445,14 @@
                         config.ServiceLists = config.ServiceLists.filter(function (l) { return l.Id !== removeId; });
                         renderLists();
                     } else if (action === 'find-region') {
+                        readListsFromForm();
                         var list = findList(button);
                         var el = card(list.Id);
                         var postcode = el.querySelector('[data-field="Postcode"]').value.trim();
                         if (!postcode) {
                             return;
                         }
-                        api('DvbI/ServiceList/Region', { url: list.Url, postcode: postcode }).then(function (region) {
+                        api('DvbI/ServiceList/Region', { url: list.Url, postcode: postcode, userAgent: list.UserAgent || '' }).then(function (region) {
                             el.querySelector('[data-field="RegionId"]').value = region.Id;
                         }, function () {
                             Dashboard.alert(tr('regionNotFound'));
@@ -438,7 +462,7 @@
                         var pl = findList(button);
                         var box = card(pl.Id).querySelector('.dvbi-preview');
                         box.textContent = tr('loading');
-                        api('DvbI/ServiceList/Channels', { url: pl.Url, regionId: pl.RegionId, offset: pl.ChannelNumberOffset }).then(function (channels) {
+                        api('DvbI/ServiceList/Channels', { url: pl.Url, regionId: pl.RegionId, offset: pl.ChannelNumberOffset, userAgent: pl.UserAgent || '' }).then(function (channels) {
                             box.innerHTML = '<div class="dvbi-muted">' + esc(tr('channels', channels.length)) + '</div><table class="dvbi-table">'
                                 + channels.map(function (c) {
                                     return '<tr><td>' + esc(c.Number) + '</td><td>' + esc(c.Name) + '</td><td class="dvbi-muted">' + esc(c.Kind) + '</td><td class="dvbi-muted">' + esc(c.Deliveries.join(' → ')) + '</td></tr>';

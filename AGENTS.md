@@ -8,7 +8,7 @@ a programme guide, with optional broadcast reception through TVHeadend.
 - Code, comments, log messages, docs and commit messages in **English**. The configuration page is
   bilingual (English/German).
 - Decisions live in [docs/DESIGN.md](docs/DESIGN.md). Ask before deviating; record new decisions there.
-- Never commit DVB-I service list URLs that are not public, specifications (PDF), XML schemas, API keys,
+- Never commit DVB-I service list URLs that are not public, User-Agent values a list provider requires, specifications (PDF), XML schemas, API keys,
   passwords or details of a local environment (host names, IP addresses, paths) – use generic
   placeholders such as `tvheadend.local`.
 - Secrets in the configuration go through `SecretProtector` and are never sent to the page in plain text.

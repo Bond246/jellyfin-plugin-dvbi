@@ -289,7 +289,7 @@ public sealed class DvbITunerHost : ITunerHost, IConfigurableTunerHost, IDisposa
 
         try
         {
-            var list = await _serviceLists.GetServiceListAsync(source.Url, forceRefresh, cancellationToken).ConfigureAwait(false);
+            var list = await _serviceLists.GetServiceListAsync(source.Url, forceRefresh, source.UserAgent, cancellationToken).ConfigureAwait(false);
             var (broadcast, complete) = await _broadcast.ResolveAsync(list, forceRefresh, cancellationToken).ConfigureAwait(false);
             var lineup = ChannelLineup.Build(list, NullIfEmpty(source.RegionId), source.ChannelNumberOffset, PluginConfig.PreferHls, broadcast);
             var channels = lineup.Select(c => new TunerChannel(c, ToChannelInfo(tuner, source, c), list)).ToList();

@@ -1,7 +1,7 @@
 ---
 name: "DVB-I"
 guid: "0cd0bef6-8b6b-468b-9153-4360f27c466e"
-version: "1.0.2.0"
+version: "1.0.3.0"
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 overview: "DVB-I service lists and programme guide for Live TV"
@@ -14,9 +14,5 @@ owner: "Bond246"
 artifacts:
 - "Jellyfin.Plugin.DvbI.dll"
 changelog: >
-  Guide: programmes already running at the start of a request window are no longer missing,
-  far fewer requests thanks to a working cache, and outdated cache files are removed;
-  TVHeadend: a second viewer or a quality change works after more than five minutes,
-  and channels stay available when TVHeadend is temporarily down;
-  stream addresses with encoded characters are passed on unchanged;
-  size limits for downloads are enforced while reading.
+  Optional User-Agent per service list, for providers that only accept certain clients;
+  updated build tools.

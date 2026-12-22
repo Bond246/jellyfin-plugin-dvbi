@@ -119,7 +119,7 @@ public class TvheadendController : ControllerBase
             var lists = new List<TvheadendListResultDto>();
             foreach (var source in Plugin.Instance?.Configuration.ServiceLists.Where(s => s.Enabled) ?? [])
             {
-                lists.Add(await MatchListAsync(source.Name, source.Url, services, settings.AllowEncrypted, cancellationToken).ConfigureAwait(false));
+                lists.Add(await MatchListAsync(source, services, settings.AllowEncrypted, cancellationToken).ConfigureAwait(false));
             }
 
             return Ok(new TvheadendTestResultDto(version, apiVersion, services.Count, lists));
@@ -138,16 +138,16 @@ public class TvheadendController : ControllerBase
         }
     }
 
-    private async Task<TvheadendListResultDto> MatchListAsync(string name, string url, IReadOnlyList<TvhService> services, bool allowEncrypted, CancellationToken cancellationToken)
+    private async Task<TvheadendListResultDto> MatchListAsync(ServiceListSource source, IReadOnlyList<TvhService> services, bool allowEncrypted, CancellationToken cancellationToken)
     {
         Model.ServiceList list;
         try
         {
-            list = await _serviceLists.GetServiceListAsync(url, false, cancellationToken).ConfigureAwait(false);
+            list = await _serviceLists.GetServiceListAsync(source.Url, false, source.UserAgent, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or DvbIParseException)
         {
-            return new TvheadendListResultDto(name + " (" + ex.Message + ")", 0, 0, 0, [], []);
+            return new TvheadendListResultDto(source.Name + " (" + ex.Message + ")", 0, 0, 0, [], []);
         }
 
         var usable = new List<string>();
@@ -190,6 +190,6 @@ public class TvheadendController : ControllerBase
             }
         }
 
-        return new TvheadendListResultDto(name, usable.Count, broadcastOnly, notReceived, usable, conflicts);
+        return new TvheadendListResultDto(source.Name, usable.Count, broadcastOnly, notReceived, usable, conflicts);
     }
 }
